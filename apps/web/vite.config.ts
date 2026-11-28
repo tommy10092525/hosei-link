@@ -1,5 +1,5 @@
 import path from "node:path";
-import { defineConfig } from "vite";
+import { defineConfig, type Plugin } from "vite";
 import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
 
@@ -19,8 +19,43 @@ const WORKER_ORIGIN = "http://localhost:8787";
 // ままなので Cookie には影響しない。
 const proxyToWorker = { target: WORKER_ORIGIN, changeOrigin: true };
 
+// Cloudflare Web Analytics のサイトトークン。
+// ダッシュボードの Analytics & Logs > Web Analytics でサイト
+// (hosei-link.codemates.org) を追加すると表示される JS スニペットの "token" の値。
+// ページの HTML にそのまま出る公開値なので秘密ではなく、ここに直書きしてよい。
+// 空文字のあいだはビーコンを差し込まない。
+const CF_WEB_ANALYTICS_TOKEN = "46d5914a66374b74a91a24ae945feff8";
+
+// 本番ビルドのときだけ index.html にビーコンを差し込む。
+// dev (localhost) のアクセスを計測に混ぜないため apply: "build" にしている。
+// Cookie を使わないので同意バナーは不要。
+function cloudflareWebAnalytics(token: string): Plugin {
+  return {
+    name: "cloudflare-web-analytics",
+    apply: "build",
+    transformIndexHtml() {
+      if (!token) return;
+      return [
+        {
+          tag: "script",
+          attrs: {
+            defer: true,
+            src: "https://static.cloudflareinsights.com/beacon.min.js",
+            "data-cf-beacon": JSON.stringify({ token }),
+          },
+          injectTo: "body",
+        },
+      ];
+    },
+  };
+}
+
 export default defineConfig({
-  plugins: [react(), tailwindcss()],
+  plugins: [
+    react(),
+    tailwindcss(),
+    cloudflareWebAnalytics(CF_WEB_ANALYTICS_TOKEN),
+  ],
   resolve: {
     alias: {
       "@": path.resolve(__dirname, "./src"),
