@@ -1,0 +1,50 @@
+name: Deploy
+
+# main に変更が入ったら本番 (Cloudflare Workers) へデプロイする。
+# Actions タブから手動で再実行もできる。
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+# 連続で push されたときにデプロイが並走しないよう直列化する。
+# 実行中のデプロイを途中で止めるとマイグレーションだけ当たった状態になりうるので
+# cancel-in-progress は false にしている。
+concurrency:
+  group: deploy-production
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      # 必須。Workers の編集と D1 の編集権限を持つ API トークン
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      # account_id は wrangler.jsonc に書いてあるので Secret は不要
+    steps:
+      - uses: actions/checkout@v4
+
+      # バージョンはルート package.json の packageManager (pnpm@9) を読む
+      - uses: pnpm/action-setup@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - run: pnpm install --frozen-lockfile
+
+      # apps/web/dist を作る。Worker の assets がこれを配信する
+      - run: pnpm build
+
+      # 新しいコードが新しいスキーマを前提にするので、デプロイより先に当てる。
+      # 適用済みのマイグレーションは wrangler がスキップするので毎回実行してよい
+      - name: Apply D1 migrations
+        run: pnpm db:migrate:remote
+
+      - name: Deploy Worker
+        run: pnpm --filter server exec wrangler deploy
